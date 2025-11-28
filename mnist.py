@@ -3,10 +3,10 @@ from torch.utils.data import DataLoader
 from torchvision.transforms import v2
 import timm, wandb, hydra, tqdm
 from omegaconf import DictConfig
-from datasets import load_dataset
 from torch.amp import GradScaler, autocast
 from torch.optim.lr_scheduler import LinearLR, CosineAnnealingLR, SequentialLR
 from torchvision.ops import MLP
+from torchvision.datasets import CIFAR10
 
 from einstein_solid_gh import EinsteinSolidHead
 
@@ -57,9 +57,17 @@ class ViTEncoder(nn.Module):
 
 
 class HFDataset(torch.utils.data.Dataset):
+    """
+    Zamiast HuggingFace Imagenette używamy CIFAR-10 z torchvision.
+    """
+
     def __init__(self, split, V=1):
         self.V = V
-        self.ds = load_dataset("frgfm/imagenette", "160px", split=split)
+        train = split == "train"
+
+        # Raw CIFAR-10 bez transformów (transform=None)
+        self.ds = CIFAR10(root="data", train=train, download=True, transform=None)
+
         self.aug = v2.Compose(
             [
                 v2.RandomResizedCrop(128, scale=(0.08, 1.0)),
@@ -69,6 +77,7 @@ class HFDataset(torch.utils.data.Dataset):
                 v2.RandomApply([v2.RandomSolarize(threshold=128)], p=0.2),
                 v2.RandomHorizontalFlip(),
                 v2.ToImage(),
+                v2.Resize(128),
                 v2.ToDtype(torch.float32, scale=True),
                 v2.Normalize(
                     mean=[0.485, 0.456, 0.406],
@@ -76,6 +85,7 @@ class HFDataset(torch.utils.data.Dataset):
                 ),
             ]
         )
+
         self.test = v2.Compose(
             [
                 v2.Resize(128),
@@ -90,13 +100,14 @@ class HFDataset(torch.utils.data.Dataset):
         )
 
     def __getitem__(self, i):
-        item = self.ds[i]
-        img = item["image"].convert("RGB")
+        img, label = self.ds[i]  # img = PIL.Image, label = int
         transform = self.aug if self.V > 1 else self.test
-        return torch.stack([transform(img) for _ in range(self.V)]), item["label"]
+        img = img.convert("RGB")
+        return torch.stack([transform(img) for _ in range(self.V)]), label
 
     def __len__(self):
         return len(self.ds)
+
 
 
 @hydra.main(version_base=None)
