@@ -138,11 +138,19 @@ def main(cfg: DictConfig):
     g1 = {"params": net.parameters(), "lr": cfg.lr, "weight_decay": 5e-2}
     g2 = {"params": probe.parameters(), "lr": 1e-3, "weight_decay": 1e-7}
     opt = torch.optim.AdamW([g1, g2])
-    warmup_steps = len(train)
     total_steps = len(train) * cfg.epochs
-    s1 = LinearLR(opt, start_factor=0.01, total_iters=warmup_steps)
-    s2 = CosineAnnealingLR(opt, T_max=total_steps - warmup_steps, eta_min=1e-3)
-    scheduler = SequentialLR(opt, schedulers=[s1, s2], milestones=[warmup_steps])
+    warmup_steps = len(train)
+
+    if total_steps <= warmup_steps:
+        # Jeśli mamy tylko 1 epokę, rób sam warmup (bez cosinusa),
+        # żeby nie było T_max=0
+        scheduler = LinearLR(opt, start_factor=0.01, total_iters=total_steps)
+    else:
+        cosine_steps = total_steps - warmup_steps
+        s1 = LinearLR(opt, start_factor=0.01, total_iters=warmup_steps)
+        s2 = CosineAnnealingLR(opt, T_max=cosine_steps, eta_min=1e-3)
+        scheduler = SequentialLR(opt, schedulers=[s1, s2], milestones=[warmup_steps])
+
 
     scaler = GradScaler(enabled=(device == "cuda"))
 
